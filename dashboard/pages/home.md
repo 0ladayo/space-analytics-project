@@ -35,7 +35,10 @@ Orbital launch cadence, spaceport throughput, and market share from January 2026
 
 ```sql kpi_summary
 with filtered as (
-  select *
+  select
+    rocket_name,
+    is_anomaly,
+    agency_sector
   from space_analytics.fct_launches
   where {{agency_sector.filter}}
     and {{agency_country.filter}}
@@ -99,21 +102,22 @@ from totals as t
 
 ```sql spaceport_map
 select
-  pad_name,
-  location_name,
-  latitude,
-  longitude,
-  primary_agency_name,
-  launch_volume,
-  round(avg_turnaround_hours, 1) as avg_turnaround_hours,
-  round(median_turnaround_days, 1) as median_turnaround_days
-from space_analytics.mart_spaceport_bottlenecks
-where latitude is not null
-  and longitude is not null
-  and pad_id in (
-    select distinct pad_id
-    from space_analytics.fct_launches
-    where {{agency_sector.filter}}
+  b.pad_name,
+  b.location_name,
+  b.latitude,
+  b.longitude,
+  b.primary_agency_name,
+  b.launch_volume,
+  round(b.avg_turnaround_hours, 1) as avg_turnaround_hours,
+  round(b.median_turnaround_days, 1) as median_turnaround_days
+from space_analytics.mart_spaceport_bottlenecks as b
+where b.latitude is not null
+  and b.longitude is not null
+  and exists (
+    select 1
+    from space_analytics.fct_launches as f
+    where f.pad_id = b.pad_id
+      and {{agency_sector.filter}}
       and {{agency_country.filter}}
       and {{orbit_regime.filter}}
   )
@@ -146,7 +150,7 @@ where latitude is not null
 ## Orbital Market Share
 
 ```sql top_vehicles
-with filtered as (
+with vehicle_counts as (
   select
     rocket_name,
     sum(launch_count) as launches
@@ -156,16 +160,12 @@ with filtered as (
     and {{orbit_regime.filter}}
     and rocket_name != 'Unknown'
   group by 1
-),
-total as (
-  select sum(launches) as filtered_total from filtered
 )
 select
-  f.rocket_name,
-  safe_divide(f.launches, t.filtered_total) as launch_share
-from filtered as f
-cross join total as t
-order by f.launches desc
+  rocket_name,
+  safe_divide(launches, sum(launches) over ()) as launch_share
+from vehicle_counts
+order by launches desc
 limit 5
 ```
 
@@ -222,7 +222,6 @@ where is_anomaly = true
   and {{agency_sector.filter}}
   and {{agency_country.filter}}
   and {{orbit_regime.filter}}
-order by launch_date desc
 ```
 
 {% table
