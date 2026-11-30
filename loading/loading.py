@@ -6,6 +6,7 @@ import functions_framework
 import google.auth
 from google.auth.transport.requests import AuthorizedSession
 from google.cloud import bigquery, storage
+from google.cloud.exceptions import NotFound
 
 PREFIX = os.getenv("PREFIX_NAME", "launches/")
 TRIGGER_BLOB_NAME = os.getenv("TRIGGER_BLOB_NAME", "state/state.json")
@@ -15,30 +16,32 @@ TRANSFORMATION_JOB_URL = os.getenv("TRANSFORMATION_JOB_URL")
 
 storage_client = storage.Client()
 bq_client = bigquery.Client()
+auth_session = (
+    AuthorizedSession(google.auth.default()[0]) if TRANSFORMATION_JOB_URL else None
+)
 
 
 def load_state(bucket):
-    blob = bucket.blob(STATE_BLOB_NAME)
-    if blob.exists():
-        state_data = json.loads(blob.download_as_text())
-        raw_time = state_data.get("last_processed_time")
-        return datetime.datetime.fromisoformat(raw_time) if raw_time else None
-    return None
+    try:
+        raw_time = json.loads(bucket.blob(STATE_BLOB_NAME).download_as_text()).get(
+            "last_processed_time"
+        )
+    except NotFound:
+        return None
+    return datetime.datetime.fromisoformat(raw_time) if raw_time else None
 
 
 def save_state(bucket, last_processed_time):
-    blob = bucket.blob(STATE_BLOB_NAME)
-    blob.upload_from_string(
+    bucket.blob(STATE_BLOB_NAME).upload_from_string(
         json.dumps({"last_processed_time": last_processed_time.isoformat()}),
         content_type="application/json",
     )
 
 
 def get_new_blobs(bucket, last_processed_time):
-    blobs = bucket.list_blobs(prefix=PREFIX)
     return [
         blob
-        for blob in blobs
+        for blob in bucket.list_blobs(prefix=PREFIX)
         if blob.name.endswith(".json")
         and blob.time_created is not None
         and (last_processed_time is None or blob.time_created > last_processed_time)
@@ -46,10 +49,9 @@ def get_new_blobs(bucket, last_processed_time):
 
 
 def trigger_transformation():
-    if not TRANSFORMATION_JOB_URL:
+    if not auth_session:
         return
-    credentials, _ = google.auth.default()
-    response = AuthorizedSession(credentials).post(TRANSFORMATION_JOB_URL, timeout=30)
+    response = auth_session.post(TRANSFORMATION_JOB_URL, timeout=30)
     response.raise_for_status()
     print("Triggered transformation-job.")
 
@@ -109,11 +111,11 @@ def load_launches(cloud_event):
         print("No new raw files to load.")
         return
 
-    structs = []
-    for blob in new_blobs:
-        results = json.loads(blob.download_as_text()).get("results", [])
-        for item in results:
-            structs.append(extract_fields(item))
+    structs = [
+        extract_fields(item)
+        for blob in new_blobs
+        for item in json.loads(blob.download_as_text()).get("results", [])
+    ]
 
     affected_rows = 0
     if structs:
