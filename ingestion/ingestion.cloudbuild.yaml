@@ -9,7 +9,7 @@ steps:
       - --region=${_LOCATION}
       - --source=./ingestion
       - --service-account=${_SERVICE_ACCOUNT_EMAIL}
-      - --memory=2Gi
+      - --memory=512Mi
       - --task-timeout=540s
       - --max-retries=1
       - --set-env-vars=PYTHONUNBUFFERED=True,RAW_BUCKET_NAME=${_RAW_BUCKET_NAME}

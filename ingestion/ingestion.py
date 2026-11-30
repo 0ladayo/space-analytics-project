@@ -4,6 +4,7 @@ import os
 
 import requests
 from google.cloud import storage
+from google.cloud.exceptions import NotFound
 from tenacity import (
     retry,
     retry_if_exception_type,
@@ -23,16 +24,16 @@ REQUEST_TIMEOUT = (5, 60)
 
 
 def load_state(bucket):
-    blob = bucket.blob(STATE_BLOB_NAME)
-    if blob.exists():
-        state_data = json.loads(blob.download_as_text())
-        return state_data["last_updated"]
-    return START_DATE
+    try:
+        return json.loads(bucket.blob(STATE_BLOB_NAME).download_as_text())[
+            "last_updated"
+        ]
+    except NotFound:
+        return START_DATE
 
 
 def save_state(bucket, last_updated):
-    blob = bucket.blob(STATE_BLOB_NAME)
-    blob.upload_from_string(
+    bucket.blob(STATE_BLOB_NAME).upload_from_string(
         json.dumps({"last_updated": last_updated}),
         content_type="application/json",
     )
@@ -40,8 +41,7 @@ def save_state(bucket, last_updated):
 
 def save_raw_page(bucket, page_data, run_timestamp, offset):
     blob_name = f"launches/raw_launches_{run_timestamp}_offset_{offset}.json"
-    blob = bucket.blob(blob_name)
-    blob.upload_from_string(
+    bucket.blob(blob_name).upload_from_string(
         json.dumps(page_data),
         content_type="application/json",
     )
@@ -55,8 +55,8 @@ def save_raw_page(bucket, page_data, run_timestamp, offset):
     ),
     reraise=True,
 )
-def fetch_launches_page(url, params=None):
-    response = requests.get(url, params=params, timeout=REQUEST_TIMEOUT)
+def fetch_launches_page(session, url, params=None):
+    response = session.get(url, params=params, timeout=REQUEST_TIMEOUT)
     response.raise_for_status()
     return response.json()
 
@@ -80,30 +80,32 @@ def run_ingestion_pipeline():
     offset = 0
     latest_updated = None
 
-    while url:
-        try:
-            page_data = fetch_launches_page(url, params)
-            params = None
-            results = page_data.get("results", [])
+    with requests.Session() as session:
+        while url:
+            try:
+                page_data = fetch_launches_page(session, url, params)
+                params = None
+                results = page_data.get("results", [])
 
-            if not results or (
-                results[-1]["last_updated"] == last_updated and not page_data.get("next")
-            ):
-                print("No new or updated launches found.")
-                break
+                if not results or (
+                    results[-1]["last_updated"] == last_updated
+                    and not page_data.get("next")
+                ):
+                    print("No new or updated launches found.")
+                    break
 
-            save_raw_page(bucket, page_data, run_timestamp, offset)
-            latest_updated = results[-1]["last_updated"]
-            print(
-                f"Saved {len(results)} records at offset {offset}. "
-                f"Page watermark: {latest_updated}."
-            )
+                save_raw_page(bucket, page_data, run_timestamp, offset)
+                latest_updated = results[-1]["last_updated"]
+                print(
+                    f"Saved {len(results)} records at offset {offset}. "
+                    f"Page watermark: {latest_updated}."
+                )
 
-            url = page_data.get("next")
-            offset += PAGE_SIZE
-        except requests.exceptions.RequestException as e:
-            print(f"HTTP/Network error at offset {offset}: {e}")
-            raise
+                url = page_data.get("next")
+                offset += PAGE_SIZE
+            except requests.exceptions.RequestException as e:
+                print(f"HTTP/Network error at offset {offset}: {e}")
+                raise
 
     if latest_updated and latest_updated != last_updated:
         save_state(bucket, latest_updated)
