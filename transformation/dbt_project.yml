@@ -5,11 +5,7 @@ config-version: 2
 profile: 'space_analytics'
 
 model-paths: ["models"]
-analysis-paths: ["analyses"]
 test-paths: ["tests"]
-seed-paths: ["seeds"]
-macro-paths: ["macros"]
-snapshot-paths: ["snapshots"]
 
 clean-targets:
   - "target"
@@ -21,6 +17,6 @@ models:
     staging:
       +materialized: view
     intermediate:
-      +materialized: view
+      +materialized: ephemeral
     marts:
       +materialized: table

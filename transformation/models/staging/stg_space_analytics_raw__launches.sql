@@ -1,41 +1,4 @@
-{{
-    config(
-        materialized = "view",
-    )
-}}
-
-with source_launches as (
-    select
-        launch_id,
-        launch_name,
-        last_updated,
-        net,
-        window_start,
-        window_end,
-        status_name,
-        status_abbrev,
-        fail_reason,
-        agency_id,
-        agency_name,
-        agency_type,
-        agency_country,
-        rocket_id,
-        rocket_name,
-        mission_name,
-        mission_type,
-        orbit_name,
-        orbit_abbrev,
-        pad_id,
-        pad_name,
-        location_name,
-        latitude,
-        longitude,
-        pad_total_launches
-    from {{ source('space_analytics_raw', 'launches') }}
-    where launch_id is not null
-),
-
-cleaned as (
+with cleaned as (
     select
         nullif(trim(launch_id), '') as launch_id,
         nullif(trim(launch_name), '') as launch_name,
@@ -62,57 +25,53 @@ cleaned as (
         safe_cast(latitude as float64) as latitude,
         safe_cast(longitude as float64) as longitude,
         safe_cast(pad_total_launches as int64) as pad_total_launches
-    from source_launches
+    from {{ source('space_analytics_raw', 'launches') }}
     where nullif(trim(launch_id), '') is not null
-    qualify row_number() over (
-        partition by nullif(trim(launch_id), '')
-        order by safe_cast(last_updated as timestamp) desc nulls last, safe_cast(net as timestamp) desc nulls last
-    ) = 1
-),
-
-standardized as (
-    select
-        launch_id,
-        launch_name,
-        last_updated,
-        net,
-        window_start,
-        window_end,
-        date(net) as launch_date,
-        extract(year from net) as launch_year,
-        format_date('%Y-Q%Q', date(net)) as launch_quarter,
-        status_name,
-        status_abbrev,
-        fail_reason,
-        agency_id,
-        coalesce(agency_name, 'Unknown') as agency_name,
-        coalesce(agency_type, 'Unknown') as agency_type,
-        case
-            when agency_type = 'Commercial' then 'Commercial'
-            when agency_type in ('Government', 'Multinational') then 'Government'
-            else 'Other'
-        end as agency_sector,
-        coalesce(agency_country, 'UNK') as agency_country,
-        rocket_id,
-        coalesce(rocket_name, 'Unknown') as rocket_name,
-        mission_name,
-        coalesce(mission_type, 'Unknown') as mission_type,
-        orbit_name,
-        orbit_abbrev,
-        case
-            when orbit_abbrev in ('LEO', 'VLEO', 'ISS', 'Sub') then 'LEO'
-            when orbit_abbrev = 'SSO' then 'SSO'
-            when orbit_abbrev in ('GTO', 'GSO', 'GEO') then 'GTO'
-            when orbit_abbrev in ('TLI', 'BLT', 'LLO', 'Helio-N', 'EEO') then 'TLI'
-            else 'Other'
-        end as orbit_regime,
-        pad_id,
-        coalesce(pad_name, 'Unknown') as pad_name,
-        coalesce(location_name, 'Unknown') as location_name,
-        latitude,
-        longitude,
-        pad_total_launches
-    from cleaned
 )
 
-select * from standardized
+select
+    launch_id,
+    launch_name,
+    last_updated,
+    net,
+    window_start,
+    window_end,
+    date(net) as launch_date,
+    extract(year from net) as launch_year,
+    format_date('%Y-Q%Q', date(net)) as launch_quarter,
+    status_name,
+    status_abbrev,
+    fail_reason,
+    agency_id,
+    coalesce(agency_name, 'Unknown') as agency_name,
+    coalesce(agency_type, 'Unknown') as agency_type,
+    case
+        when agency_type = 'Commercial' then 'Commercial'
+        when agency_type in ('Government', 'Multinational') then 'Government'
+        else 'Other'
+    end as agency_sector,
+    coalesce(agency_country, 'UNK') as agency_country,
+    rocket_id,
+    coalesce(rocket_name, 'Unknown') as rocket_name,
+    mission_name,
+    coalesce(mission_type, 'Unknown') as mission_type,
+    orbit_name,
+    orbit_abbrev,
+    case
+        when orbit_abbrev in ('LEO', 'VLEO', 'ISS', 'Sub') then 'LEO'
+        when orbit_abbrev = 'SSO' then 'SSO'
+        when orbit_abbrev in ('GTO', 'GSO', 'GEO') then 'GTO'
+        when orbit_abbrev in ('TLI', 'BLT', 'LLO', 'Helio-N', 'EEO') then 'TLI'
+        else 'Other'
+    end as orbit_regime,
+    pad_id,
+    coalesce(pad_name, 'Unknown') as pad_name,
+    coalesce(location_name, 'Unknown') as location_name,
+    latitude,
+    longitude,
+    pad_total_launches
+from cleaned
+qualify row_number() over (
+    partition by launch_id
+    order by last_updated desc nulls last, net desc nulls last
+) = 1

@@ -1,45 +1,4 @@
-{{
-    config(
-        materialized = "view",
-    )
-}}
-
-with staged_launches as (
-    select
-        launch_id,
-        launch_name,
-        last_updated,
-        net,
-        window_start,
-        window_end,
-        launch_date,
-        launch_year,
-        launch_quarter,
-        status_name,
-        status_abbrev,
-        fail_reason,
-        agency_id,
-        agency_name,
-        agency_type,
-        agency_sector,
-        agency_country,
-        rocket_id,
-        rocket_name,
-        mission_name,
-        mission_type,
-        orbit_name,
-        orbit_abbrev,
-        orbit_regime,
-        pad_id,
-        pad_name,
-        location_name,
-        latitude,
-        longitude,
-        pad_total_launches
-    from {{ ref('stg_space_analytics_raw__launches') }}
-),
-
-launch_intervals as (
+with launch_intervals as (
     select
         *,
         case
@@ -64,91 +23,60 @@ launch_intervals as (
             when window_start is not null and net is not null
                 then timestamp_diff(net, window_start, second)
         end as raw_liftoff_slip_seconds
-    from staged_launches
+    from {{ ref('stg_space_analytics_raw__launches') }}
 ),
 
-enriched as (
+metrics as (
     select
-        launch_id,
-        launch_name,
-        last_updated,
-        net,
-        window_start,
-        window_end,
-        launch_date,
-        launch_year,
-        launch_quarter,
-        status_name,
-        status_abbrev,
-        fail_reason,
-        agency_id,
-        agency_name,
-        agency_type,
-        agency_sector,
-        agency_country,
-        rocket_id,
-        rocket_name,
-        mission_name,
-        mission_type,
-        orbit_name,
-        orbit_abbrev,
-        orbit_regime,
-        pad_id,
-        pad_name,
-        location_name,
-        latitude,
-        longitude,
-        pad_total_launches,
-        prev_pad_launch_net,
-        round(
-            safe_divide(timestamp_diff(net, prev_pad_launch_net, second), 3600.0),
-            2
-        ) as pad_turnaround_hours,
-        round(
-            safe_divide(timestamp_diff(net, prev_pad_launch_net, second), 86400.0),
-            2
-        ) as pad_turnaround_days,
-        prev_rocket_launch_net,
-        round(
-            safe_divide(timestamp_diff(net, prev_rocket_launch_net, second), 3600.0),
-            2
-        ) as vehicle_turnaround_hours,
+        *,
+        timestamp_diff(net, prev_pad_launch_net, second) as pad_turnaround_seconds,
         greatest(raw_window_duration_seconds, 0) as window_duration_seconds,
-        round(
-            safe_divide(greatest(raw_window_duration_seconds, 0), 60.0),
-            2
-        ) as window_duration_mins,
-        coalesce(raw_window_duration_seconds = 0, false) as is_instantaneous_window,
-        case
-            when raw_window_duration_seconds is null then 'Unknown'
-            when raw_window_duration_seconds <= 0 then 'Instantaneous (0m)'
-            when raw_window_duration_seconds <= 1800 then 'Short (1-30m)'
-            when raw_window_duration_seconds <= 7200 then 'Medium (31-120m)'
-            else 'Extended (>120m)'
-        end as window_duration_bucket,
-        greatest(raw_liftoff_slip_seconds, 0) as liftoff_slip_seconds,
-        round(
-            safe_divide(greatest(raw_liftoff_slip_seconds, 0), 60.0),
-            2
-        ) as liftoff_slip_mins,
-        case
-            when raw_window_duration_seconds > 0
-                then least(
-                    round(
-                        100.0 * safe_divide(
-                            greatest(raw_liftoff_slip_seconds, 0),
-                            raw_window_duration_seconds
-                        ),
-                        2
-                    ),
-                    100.0
-                )
-            else 0.0
-        end as window_consumed_pct,
-        coalesce(raw_liftoff_slip_seconds = 0, false) as is_t0_on_time,
-        coalesce(status_abbrev in ('Failure', 'Partial Failure', 'Hold'), false) as is_anomaly,
-        coalesce(status_abbrev in ('Failure', 'Partial Failure'), false) as is_launch_failure
+        greatest(raw_liftoff_slip_seconds, 0) as liftoff_slip_seconds
     from launch_intervals
 )
 
-select * from enriched
+select
+    * except (
+        prev_pad_launch_net,
+        prev_rocket_launch_net,
+        pad_turnaround_seconds,
+        raw_window_duration_seconds,
+        raw_liftoff_slip_seconds,
+        window_duration_seconds,
+        liftoff_slip_seconds
+    ),
+    prev_pad_launch_net,
+    round(safe_divide(pad_turnaround_seconds, 3600.0), 2) as pad_turnaround_hours,
+    round(safe_divide(pad_turnaround_seconds, 86400.0), 2) as pad_turnaround_days,
+    prev_rocket_launch_net,
+    round(
+        safe_divide(timestamp_diff(net, prev_rocket_launch_net, second), 3600.0),
+        2
+    ) as vehicle_turnaround_hours,
+    window_duration_seconds,
+    round(safe_divide(window_duration_seconds, 60.0), 2) as window_duration_mins,
+    coalesce(raw_window_duration_seconds = 0, false) as is_instantaneous_window,
+    case
+        when raw_window_duration_seconds is null then 'Unknown'
+        when raw_window_duration_seconds <= 0 then 'Instantaneous (0m)'
+        when raw_window_duration_seconds <= 1800 then 'Short (1-30m)'
+        when raw_window_duration_seconds <= 7200 then 'Medium (31-120m)'
+        else 'Extended (>120m)'
+    end as window_duration_bucket,
+    liftoff_slip_seconds,
+    round(safe_divide(liftoff_slip_seconds, 60.0), 2) as liftoff_slip_mins,
+    case
+        when raw_window_duration_seconds > 0
+            then least(
+                round(
+                    100.0 * safe_divide(liftoff_slip_seconds, raw_window_duration_seconds),
+                    2
+                ),
+                100.0
+            )
+        else 0.0
+    end as window_consumed_pct,
+    coalesce(raw_liftoff_slip_seconds = 0, false) as is_t0_on_time,
+    coalesce(status_abbrev in ('Failure', 'Partial Failure', 'Hold'), false) as is_anomaly,
+    coalesce(status_abbrev in ('Failure', 'Partial Failure'), false) as is_launch_failure
+from metrics

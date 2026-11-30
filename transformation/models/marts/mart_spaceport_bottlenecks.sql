@@ -10,6 +10,7 @@ with pad_launches as (
         launch_id,
         net,
         launch_year,
+        extract(quarter from net) as launch_quarter_num,
         max(launch_year) over () as latest_launch_year,
         last_updated,
         pad_id,
@@ -37,14 +38,14 @@ pad_percentiles as (
         ) as median_turnaround_hours_raw,
         percentile_cont(
             case
-                when launch_year = latest_launch_year and extract(quarter from net) = 1
+                when launch_year = latest_launch_year and launch_quarter_num = 1
                     then pad_turnaround_days
             end,
             0.5
         ) over (partition by pad_id) as q1_median_turnaround_days_raw,
         percentile_cont(
             case
-                when launch_year = latest_launch_year and extract(quarter from net) > 1
+                when launch_year = latest_launch_year and launch_quarter_num > 1
                     then pad_turnaround_days
             end,
             0.5
@@ -95,10 +96,7 @@ select
     launch_volume,
     pad_total_launches_all_time,
     round(
-        100.0 * safe_divide(
-            launch_volume,
-            nullif(pad_total_launches_all_time, 0)
-        ),
+        100.0 * safe_divide(launch_volume, pad_total_launches_all_time),
         2
     ) as share_of_all_time_pad_launches_pct,
     median_turnaround_hours,
@@ -111,7 +109,7 @@ select
     round(
         100.0 * safe_divide(
             post_q1_median_turnaround_days - q1_median_turnaround_days,
-            nullif(q1_median_turnaround_days, 0)
+            q1_median_turnaround_days
         ),
         2
     ) as turnaround_vs_q1_change_pct,

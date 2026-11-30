@@ -66,38 +66,11 @@ bucket_stats as (
 )
 
 select
-    launch_id,
-    launch_name,
-    net,
-    launch_date,
-    launch_quarter,
-    mission_name,
-    mission_type,
-    rocket_name,
-    agency_name,
-    agency_type,
-    agency_sector,
-    agency_country,
-    orbit_abbrev,
-    orbit_regime,
-    pad_id,
-    pad_name,
-    location_name,
-    window_start,
-    window_end,
-    window_duration_mins,
-    window_duration_bucket,
-    is_instantaneous_window,
-    liftoff_slip_mins,
-    window_consumed_pct,
-    is_t0_on_time,
-    status_name,
-    status_abbrev,
-    is_anomaly,
-    is_launch_failure,
-    fail_reason,
-    anomaly_reason,
-    bucket_launch_count,
+    * except (
+        bucket_anomaly_count,
+        bucket_delayed_liftoff_count,
+        bucket_avg_liftoff_slip_mins
+    ),
     round(
         100.0 * safe_divide(bucket_anomaly_count, bucket_launch_count),
         2
