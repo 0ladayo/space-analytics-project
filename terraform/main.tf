@@ -5,7 +5,6 @@ locals {
     "run.googleapis.com",
     "artifactregistry.googleapis.com",
     "iam.googleapis.com",
-    "secretmanager.googleapis.com",
     "cloudscheduler.googleapis.com",
     "bigquery.googleapis.com",
     "eventarc.googleapis.com",
@@ -23,6 +22,21 @@ locals {
   ])
 
   github_repository = "projects/${var.gcp_project_id}/locations/${var.gcp_region}/connections/github-connection/repositories/0ladayo-space-analytics-project"
+
+  build_triggers = {
+    ingestion = {
+      _RAW_BUCKET_NAME = var.raw_bucket_name
+    }
+    loading = {
+      _BIGQUERY_TABLE_ID      = "${var.gcp_project_id}.${google_bigquery_dataset.raw_dataset.dataset_id}.${google_bigquery_table.launches_table.table_id}"
+      _TRANSFORMATION_JOB_URL = "https://${var.gcp_region}-run.googleapis.com/apis/run.googleapis.com/v1/namespaces/${var.gcp_project_id}/jobs/transformation-job:run"
+    }
+    transformation = {
+      _RAW_DATASET_ID = google_bigquery_dataset.raw_dataset.dataset_id
+      _DBT_DATASET_ID = google_bigquery_dataset.analytics_dataset.dataset_id
+    }
+    dashboard = {}
+  }
 }
 
 resource "google_project_service" "gcp_services" {
@@ -51,9 +65,7 @@ resource "google_project_iam_member" "service_account_roles" {
 }
 
 data "google_storage_project_service_account" "gcs_account" {
-  depends_on = [
-    google_project_service.gcp_services,
-  ]
+  project = google_project_service.gcp_services["storage.googleapis.com"].project
 }
 
 resource "google_project_iam_member" "gcs_pubsub_publisher" {
@@ -152,100 +164,36 @@ resource "google_bigquery_table" "launches_table" {
   ])
 }
 
-resource "google_cloudbuild_trigger" "ingestion_build_trigger" {
-  location        = var.gcp_region
-  name            = "ingestion-build-trigger"
-  filename        = "ingestion/ingestion.cloudbuild.yaml"
-  service_account = google_service_account.service_account.id
-
-  included_files = [
-    "ingestion/**",
-  ]
-
-  repository_event_config {
-    repository = local.github_repository
-    push {
-      branch = "^main$"
-    }
-  }
-
-  substitutions = {
-    _LOCATION              = var.gcp_region
-    _RAW_BUCKET_NAME       = var.raw_bucket_name
-    _SERVICE_ACCOUNT_EMAIL = google_service_account.service_account.email
-  }
-
-  depends_on = [
-    google_project_iam_member.service_account_roles,
-  ]
+moved {
+  from = google_cloudbuild_trigger.ingestion_build_trigger
+  to   = google_cloudbuild_trigger.pipeline_triggers["ingestion"]
 }
 
-resource "google_cloudbuild_trigger" "loading_build_trigger" {
-  location        = var.gcp_region
-  name            = "loading-build-trigger"
-  filename        = "loading/loading.cloudbuild.yaml"
-  service_account = google_service_account.service_account.id
-
-  included_files = [
-    "loading/**",
-  ]
-
-  repository_event_config {
-    repository = local.github_repository
-    push {
-      branch = "^main$"
-    }
-  }
-
-  substitutions = {
-    _LOCATION               = var.gcp_region
-    _SERVICE_ACCOUNT_EMAIL  = google_service_account.service_account.email
-    _BIGQUERY_TABLE_ID      = "${var.gcp_project_id}.${google_bigquery_dataset.raw_dataset.dataset_id}.${google_bigquery_table.launches_table.table_id}"
-    _TRANSFORMATION_JOB_URL = "https://${var.gcp_region}-run.googleapis.com/apis/run.googleapis.com/v1/namespaces/${var.gcp_project_id}/jobs/transformation-job:run"
-  }
-
-  depends_on = [
-    google_project_iam_member.service_account_roles,
-  ]
+moved {
+  from = google_cloudbuild_trigger.loading_build_trigger
+  to   = google_cloudbuild_trigger.pipeline_triggers["loading"]
 }
 
-resource "google_cloudbuild_trigger" "transformation_build_trigger" {
-  location        = var.gcp_region
-  name            = "transformation-build-trigger"
-  filename        = "transformation/transformation.cloudbuild.yaml"
-  service_account = google_service_account.service_account.id
-
-  included_files = [
-    "transformation/**",
-  ]
-
-  repository_event_config {
-    repository = local.github_repository
-    push {
-      branch = "^main$"
-    }
-  }
-
-  substitutions = {
-    _LOCATION              = var.gcp_region
-    _SERVICE_ACCOUNT_EMAIL = google_service_account.service_account.email
-    _RAW_DATASET_ID        = google_bigquery_dataset.raw_dataset.dataset_id
-    _DBT_DATASET_ID        = google_bigquery_dataset.analytics_dataset.dataset_id
-  }
-
-  depends_on = [
-    google_project_iam_member.service_account_roles,
-  ]
+moved {
+  from = google_cloudbuild_trigger.transformation_build_trigger
+  to   = google_cloudbuild_trigger.pipeline_triggers["transformation"]
 }
 
-resource "google_cloudbuild_trigger" "dashboard_build_trigger" {
+moved {
+  from = google_cloudbuild_trigger.dashboard_build_trigger
+  to   = google_cloudbuild_trigger.pipeline_triggers["dashboard"]
+}
+
+resource "google_cloudbuild_trigger" "pipeline_triggers" {
+  for_each = local.build_triggers
+
   location        = var.gcp_region
-  name            = "dashboard-build-trigger"
-  filename        = "dashboard/dashboard.cloudbuild.yaml"
+  name            = "${each.key}-build-trigger"
+  filename        = "${each.key}/${each.key}.cloudbuild.yaml"
   service_account = google_service_account.service_account.id
 
   included_files = [
-    "dashboard/**",
+    "${each.key}/**",
   ]
 
   repository_event_config {
@@ -255,10 +203,13 @@ resource "google_cloudbuild_trigger" "dashboard_build_trigger" {
     }
   }
 
-  substitutions = {
-    _LOCATION              = var.gcp_region
-    _SERVICE_ACCOUNT_EMAIL = google_service_account.service_account.email
-  }
+  substitutions = merge(
+    {
+      _LOCATION              = var.gcp_region
+      _SERVICE_ACCOUNT_EMAIL = google_service_account.service_account.email
+    },
+    each.value,
+  )
 
   depends_on = [
     google_project_iam_member.service_account_roles,
