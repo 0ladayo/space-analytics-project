@@ -101,26 +101,40 @@ from totals as t
 ## Spaceport Cadence
 
 ```sql spaceport_map
+with filtered_launches as (
+  select
+    pad_id,
+    pad_turnaround_hours,
+    percentile_cont(pad_turnaround_hours, 0.5) over (partition by pad_id) as median_turnaround_hours
+  from space_analytics.fct_launches
+  where pad_id is not null
+    and {{agency_sector.filter}}
+    and {{agency_country.filter}}
+    and {{orbit_regime.filter}}
+),
+pad_stats as (
+  select
+    pad_id,
+    count(*) as launch_volume,
+    round(avg(pad_turnaround_hours), 1) as avg_turnaround_hours,
+    round(safe_divide(any_value(median_turnaround_hours), 24.0), 1) as median_turnaround_days
+  from filtered_launches
+  group by pad_id
+)
 select
   b.pad_name,
   b.location_name,
   b.latitude,
   b.longitude,
   b.primary_agency_name,
-  b.launch_volume,
-  round(b.avg_turnaround_hours, 1) as avg_turnaround_hours,
-  round(b.median_turnaround_days, 1) as median_turnaround_days
-from space_analytics.mart_spaceport_bottlenecks as b
+  p.launch_volume,
+  p.avg_turnaround_hours,
+  p.median_turnaround_days
+from pad_stats as p
+inner join space_analytics.mart_spaceport_bottlenecks as b
+  on p.pad_id = b.pad_id
 where b.latitude is not null
   and b.longitude is not null
-  and exists (
-    select 1
-    from space_analytics.fct_launches as f
-    where f.pad_id = b.pad_id
-      and {{agency_sector.filter}}
-      and {{agency_country.filter}}
-      and {{orbit_regime.filter}}
-  )
 ```
 
 {% map
@@ -158,13 +172,20 @@ with vehicle_counts as (
   where {{agency_sector.filter}}
     and {{agency_country.filter}}
     and {{orbit_regime.filter}}
-    and rocket_name != 'Unknown'
   group by 1
+),
+with_share as (
+  select
+    rocket_name,
+    launches,
+    safe_divide(launches, sum(launches) over ()) as launch_share
+  from vehicle_counts
 )
 select
   rocket_name,
-  safe_divide(launches, sum(launches) over ()) as launch_share
-from vehicle_counts
+  launch_share
+from with_share
+where rocket_name != 'Unknown'
 order by launches desc
 limit 5
 ```
