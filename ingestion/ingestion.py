@@ -7,7 +7,7 @@ from google.cloud import storage
 from google.cloud.exceptions import NotFound
 from tenacity import (
     retry,
-    retry_if_exception_type,
+    retry_if_exception,
     stop_after_attempt,
     wait_exponential,
 )
@@ -19,8 +19,19 @@ BASE_URL = os.getenv(
 START_DATE = os.getenv("START_DATE", "2026-01-01T00:00:00Z")
 BUCKET_NAME = os.environ["RAW_BUCKET_NAME"]
 STATE_BLOB_NAME = "state/state.json"
-PAGE_SIZE = 50
+PAGE_SIZE = 100
 REQUEST_TIMEOUT = (5, 60)
+RETRYABLE_STATUS_CODES = {429, 500, 502, 503, 504}
+
+
+def is_retryable_error(exc):
+    if isinstance(
+        exc, (requests.exceptions.Timeout, requests.exceptions.ConnectionError)
+    ):
+        return True
+    if isinstance(exc, requests.exceptions.HTTPError) and exc.response is not None:
+        return exc.response.status_code in RETRYABLE_STATUS_CODES
+    return False
 
 
 def load_state(bucket):
@@ -50,9 +61,7 @@ def save_raw_page(bucket, page_data, run_timestamp, offset):
 @retry(
     stop=stop_after_attempt(4),
     wait=wait_exponential(multiplier=2, min=2, max=30),
-    retry=retry_if_exception_type(
-        (requests.exceptions.Timeout, requests.exceptions.ConnectionError)
-    ),
+    retry=retry_if_exception(is_retryable_error),
     reraise=True,
 )
 def fetch_launches_page(session, url, params=None):
