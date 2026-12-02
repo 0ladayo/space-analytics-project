@@ -51,7 +51,7 @@ def get_new_blobs(bucket, last_processed_time):
 
 
 def trigger_transformation():
-    if not auth_session:
+    if not auth_session or not TRANSFORMATION_JOB_URL:
         return
     for attempt in range(3):
         try:
