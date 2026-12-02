@@ -19,23 +19,17 @@ A Google Cloud data pipeline and live dashboard tracking global space launches, 
 ## Architecture
 
 ```mermaid
-flowchart LR
+flowchart TD
     API["Launch Library 2 API"]
+    SCHED(["Cloud Scheduler (every 12h)"])
 
     subgraph EL["Extract & Load"]
-        SCHED(["Cloud Scheduler
-        every 12 hours"])
-        ING["Cloud Run Job
-        Ingestion"]
-        GCS[("Google Cloud Storage
-        Raw JSON & state")]
+        ING["Cloud Run Job: Ingestion"]
+        GCS[("Google Cloud Storage (Raw JSON & state)")]
         EV(["Eventarc"])
-        LOAD["Cloud Run Service
-        Loading"]
-        BQ_RAW[("BigQuery
-        Raw Launches")]
+        LOAD["Cloud Run Service: Loading"]
+        BQ_RAW[("BigQuery: Raw Launches")]
 
-        SCHED -.->|triggers| ING
         ING -->|saves files| GCS
         GCS -.->|file uploaded| EV
         EV -.->|triggers| LOAD
@@ -44,12 +38,9 @@ flowchart LR
     end
 
     subgraph TS["Transform & Serve"]
-        DBT["Cloud Run Job
-        dbt (Models & 75 Tests)"]
-        BQ_MARTS[("BigQuery
-        Analytics Marts")]
-        DASH["Cloud Run Service
-        Evidence Dashboard"]
+        DBT["Cloud Run Job: dbt (75 Tests)"]
+        BQ_MARTS[("BigQuery: Analytics Marts")]
+        DASH["Cloud Run Service: Evidence Dashboard"]
 
         DBT -->|builds & tests| BQ_MARTS
         BQ_MARTS -->|live queries| DASH
@@ -57,11 +48,11 @@ flowchart LR
 
     subgraph OPS["Infrastructure & CI/CD"]
         GH["GitHub (main)"] -->|auto-deploy| CB["Google Cloud Build"]
-        TF["Terraform
-        Cloud Infrastructure"]
+        TF["Terraform (GCP Infrastructure)"]
     end
 
     API -->|API pull| ING
+    SCHED -.->|triggers| ING
     LOAD -.->|triggers if new data| DBT
     BQ_RAW -->|reads raw data| DBT
 ```
