@@ -58,7 +58,7 @@ select
     orbit_name,
     orbit_abbrev,
     case
-        when orbit_abbrev in ('LEO', 'VLEO', 'ISS', 'Sub') then 'LEO'
+        when orbit_abbrev in ('LEO', 'VLEO', 'ISS') then 'LEO'
         when orbit_abbrev = 'SSO' then 'SSO'
         when orbit_abbrev in ('GTO', 'GSO', 'GEO') then 'GTO'
         when orbit_abbrev in ('TLI', 'BLT', 'LLO', 'Helio-N', 'EEO') then 'TLI'

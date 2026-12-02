@@ -3,8 +3,8 @@ version: 2
 models:
   - name: fct_launches
     description: >
-      Core launch-grain fact table powering top-level KPI cards (Median Pad Turnaround,
-      Instantaneous Window Share, Commercial Share of Global Orbit, Top Vehicle Concentration)
+      Core launch-grain fact table powering top-level KPI cards (Total Launches, Launch Success Rate,
+      Commercial Launch Share, Top Vehicle Share), filtered spaceport metrics, monthly cadence,
       and global dashboard filtering by agency_sector, agency_country, and orbit_regime.
     columns:
       - name: launch_id

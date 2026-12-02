@@ -6,7 +6,7 @@
             "data_type": "timestamp",
             "granularity": "year",
         },
-        cluster_by = ["window_duration_bucket", "is_anomaly", "orbit_regime"],
+        cluster_by = ["is_anomaly", "agency_sector", "agency_country", "orbit_regime"],
     )
 }}
 
