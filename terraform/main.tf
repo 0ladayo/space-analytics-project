@@ -35,7 +35,9 @@ locals {
       _RAW_DATASET_ID = google_bigquery_dataset.raw_dataset.dataset_id
       _DBT_DATASET_ID = google_bigquery_dataset.analytics_dataset.dataset_id
     }
-    dashboard = {}
+    dashboard = {
+      _SERVICE_ACCOUNT_EMAIL = google_service_account.dashboard_sa.email
+    }
   }
 }
 
@@ -56,12 +58,27 @@ resource "google_service_account" "service_account" {
   ]
 }
 
+resource "google_service_account" "dashboard_sa" {
+  account_id   = "dashboard-sa"
+  display_name = "Space Analytics Dashboard Read-Only Service Account"
+
+  depends_on = [
+    google_project_service.gcp_services,
+  ]
+}
+
 resource "google_project_iam_member" "service_account_roles" {
   for_each = local.service_account_roles
 
   project = var.gcp_project_id
   role    = each.value
   member  = "serviceAccount:${google_service_account.service_account.email}"
+}
+
+resource "google_project_iam_member" "dashboard_bigquery_job_user" {
+  project = var.gcp_project_id
+  role    = "roles/bigquery.jobUser"
+  member  = "serviceAccount:${google_service_account.dashboard_sa.email}"
 }
 
 data "google_storage_project_service_account" "gcs_account" {
@@ -123,6 +140,12 @@ resource "google_bigquery_dataset_iam_member" "analytics_dataset_data_editor" {
   member     = "serviceAccount:${google_service_account.service_account.email}"
 }
 
+resource "google_bigquery_dataset_iam_member" "dashboard_analytics_viewer" {
+  dataset_id = google_bigquery_dataset.analytics_dataset.dataset_id
+  role       = "roles/bigquery.dataViewer"
+  member     = "serviceAccount:${google_service_account.dashboard_sa.email}"
+}
+
 resource "google_bigquery_table" "launches_table" {
   dataset_id          = google_bigquery_dataset.raw_dataset.dataset_id
   table_id            = var.bigquery_table_id
@@ -162,26 +185,6 @@ resource "google_bigquery_table" "launches_table" {
     { name = "longitude", type = "FLOAT64", mode = "NULLABLE" },
     { name = "pad_total_launches", type = "INT64", mode = "NULLABLE" },
   ])
-}
-
-moved {
-  from = google_cloudbuild_trigger.ingestion_build_trigger
-  to   = google_cloudbuild_trigger.pipeline_triggers["ingestion"]
-}
-
-moved {
-  from = google_cloudbuild_trigger.loading_build_trigger
-  to   = google_cloudbuild_trigger.pipeline_triggers["loading"]
-}
-
-moved {
-  from = google_cloudbuild_trigger.transformation_build_trigger
-  to   = google_cloudbuild_trigger.pipeline_triggers["transformation"]
-}
-
-moved {
-  from = google_cloudbuild_trigger.dashboard_build_trigger
-  to   = google_cloudbuild_trigger.pipeline_triggers["dashboard"]
 }
 
 resource "google_cloudbuild_trigger" "pipeline_triggers" {
