@@ -1,9 +1,11 @@
 import datetime
 import json
 import os
+import time
 
 import functions_framework
 import google.auth
+import requests
 from google.auth.transport.requests import AuthorizedSession
 from google.cloud import bigquery, storage
 from google.cloud.exceptions import NotFound
@@ -51,9 +53,16 @@ def get_new_blobs(bucket, last_processed_time):
 def trigger_transformation():
     if not auth_session:
         return
-    response = auth_session.post(TRANSFORMATION_JOB_URL, timeout=30)
-    response.raise_for_status()
-    print("Triggered transformation-job.")
+    for attempt in range(3):
+        try:
+            response = auth_session.post(TRANSFORMATION_JOB_URL, timeout=30)
+            response.raise_for_status()
+            print("Triggered transformation-job.")
+            return
+        except requests.exceptions.RequestException:
+            if attempt == 2:
+                raise
+            time.sleep(2 * (attempt + 1))
 
 
 def extract_fields(item):
@@ -141,9 +150,9 @@ def load_launches(cloud_event):
         affected_rows = job.num_dml_affected_rows or 0
         print(f"Merged {affected_rows} rows from {len(new_blobs)} file(s).")
 
+    if affected_rows > 0:
+        trigger_transformation()
+
     latest_blob_time = max(blob.time_created for blob in new_blobs)
     save_state(bucket, latest_blob_time)
     print(f"Updated loader watermark to {latest_blob_time.isoformat()}.")
-
-    if affected_rows > 0:
-        trigger_transformation()
